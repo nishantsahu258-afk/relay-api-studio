@@ -7,8 +7,9 @@ import {
   WebhookEvent,
 } from "@/types/relay";
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+).replace(/\/+$/, "");
 
 export const MOCK_ENDPOINT_ID = "ep_9x2k1";
 export const MOCK_ENDPOINT_URL = `${API_BASE_URL}/api/mock/${MOCK_ENDPOINT_ID}`;
