@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowDownToLine,
+  Boxes,
   LogOut,
   Moon,
+  Pencil,
   Plus,
   Settings2,
   Sun,
@@ -25,6 +27,7 @@ import { SettingsView } from "@/components/workspace/SettingsView";
 import { ExportDialog } from "@/components/workspace/ExportDialog";
 import { CommandPalette } from "@/components/ui/CommandPalette";
 import { ContextMenu, MenuItem } from "@/components/ui/ContextMenu";
+import { PromptDialog } from "@/components/ui/Dialogs";
 import { Toasts } from "@/components/ui/Toasts";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
@@ -59,6 +62,9 @@ function Workstation() {
     toggleTheme,
     logout,
     notify,
+    activeWorkspaceName,
+    createWorkspace,
+    renameWorkspace,
   } = useWorkspace();
 
   const [mode, setMode] = useState<WorkstationMode>("workbench");
@@ -67,6 +73,9 @@ function Workstation() {
   const [accountMenu, setAccountMenu] = useState<{ x: number; y: number } | null>(
     null
   );
+  const [workspacePrompt, setWorkspacePrompt] = useState<
+    "new" | "rename" | null
+  >(null);
   const [dragging, setDragging] = useState(false);
   const [sideBySide, setSideBySide] = useState(false);
   const splitRef = useRef<HTMLDivElement>(null);
@@ -193,6 +202,18 @@ function Workstation() {
       },
     },
     {
+      id: "new-workspace",
+      label: "New workspace",
+      icon: <Boxes size={13} />,
+      onSelect: () => setWorkspacePrompt("new"),
+    },
+    {
+      id: "rename-workspace",
+      label: "Rename workspace",
+      icon: <Pencil size={13} />,
+      onSelect: () => setWorkspacePrompt("rename"),
+    },
+    {
       id: "theme",
       label: settings.theme === "dark" ? "Switch to paper" : "Switch to ink",
       icon: settings.theme === "dark" ? <Sun size={13} /> : <Moon size={13} />,
@@ -273,6 +294,7 @@ function Workstation() {
         <main className="workbench-content">
           {mode === "workbench" ? (
             <>
+              <h1 className="sr-only">API Workbench</h1>
               <RequestTabs />
               {tabs.length === 0 || !activeTab ? (
                 <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
@@ -322,10 +344,18 @@ function Workstation() {
             </>
           ) : (
             <div className="flex min-h-0 flex-1 overflow-hidden">
-              {mode === "webhooks" && <WebhookStudio />}
-              {mode === "environments" && <EnvironmentStudio />}
-              {mode === "history" && <HistoryView />}
-              {mode === "settings" && <SettingsView />}
+              {mode === "webhooks" ? (
+                <>
+                  <h1 className="sr-only">Webhook Ingress</h1>
+                  <WebhookStudio />
+                </>
+              ) : mode === "environments" ? (
+                <EnvironmentStudio />
+              ) : mode === "history" ? (
+                <HistoryView />
+              ) : mode === "settings" ? (
+                <SettingsView />
+              ) : null}
             </div>
           )}
         </main>
@@ -365,6 +395,31 @@ function Workstation() {
         onClose={() => setAccountMenu(null)}
         header={`${session.user.name} · ${session.mode}`}
         width={236}
+      />
+
+      <PromptDialog
+        open={workspacePrompt === "new"}
+        onClose={() => setWorkspacePrompt(null)}
+        title="New workspace"
+        description="Workspaces keep separate collections, environments, and mock endpoints."
+        label="Workspace name"
+        placeholder="e.g. Payments platform"
+        confirmLabel="Create workspace"
+        onSubmit={(name) => {
+          void createWorkspace(name);
+        }}
+      />
+
+      <PromptDialog
+        open={workspacePrompt === "rename"}
+        onClose={() => setWorkspacePrompt(null)}
+        title="Rename workspace"
+        label="Workspace name"
+        initialValue={activeWorkspaceName}
+        confirmLabel="Save name"
+        onSubmit={(name) => {
+          void renameWorkspace(name);
+        }}
       />
 
       <Toasts />

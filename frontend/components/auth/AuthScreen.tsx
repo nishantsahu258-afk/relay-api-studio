@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Sun,
   TerminalSquare,
+  UserRound,
 } from "lucide-react";
 import { useWorkspace } from "@/lib/workspace-store";
 import { Spinner } from "@/components/ui/Spinner";
@@ -111,28 +112,44 @@ function TraceDiagram() {
 }
 
 export function AuthScreen() {
-  const { login, loginLocal, settings, toggleTheme, hydrated } = useWorkspace();
+  const { login, signup, loginLocal, settings, toggleTheme, hydrated } =
+    useWorkspace();
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [name, setName] = useState("Ada Lovelace");
   const [email, setEmail] = useState("operator@relay.dev");
   const [password, setPassword] = useState("relay-2026");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dark = settings.theme === "dark";
+  const signupMode = mode === "signup";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
+    if (signupMode && name.trim().length < 2) {
+      setError("Enter your name to create an operator account.");
+      return;
+    }
     if (!email.trim() || !email.includes("@")) {
       setError("Enter a valid operator identifier.");
       return;
     }
-    if (password.length < 4) {
+    if (signupMode && password.length < 8) {
+      setError("Choose a key with at least 8 characters.");
+      return;
+    }
+    if (!signupMode && password.length < 4) {
       setError("Key must contain at least 4 characters.");
       return;
     }
     setBusy(true);
     try {
-      await login(email, password);
+      if (signupMode) {
+        await signup(name, email, password);
+      } else {
+        await login(email, password);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed.");
     } finally {
@@ -206,25 +223,42 @@ export function AuthScreen() {
 
         <section className="relative flex items-center justify-center border-t border-[var(--border-subtle)] px-4 py-8 sm:px-8 lg:border-l lg:border-t-0 lg:px-10 xl:px-14">
           <div className="w-full max-w-[430px]">
-            <div className="mb-8 lg:hidden">
-              <h1 className="font-display text-[34px] font-semibold leading-[1.05] tracking-[-0.04em]">
-                Every request is an observation.
-              </h1>
-            </div>
-
             <div className="corner-frame border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-panel)]">
               <form onSubmit={submit} className="p-5 sm:p-6">
                 <div className="mb-6">
                   <h2 className="font-display text-[26px] font-semibold leading-[1.1] tracking-[-0.035em]">
-                    Enter the workstation
+                    {signupMode ? "Create your workstation" : "Enter the workstation"}
                   </h2>
                   <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
-                    Credentials establish a seven-day operator session. Local
-                    fallback opens a demo node when the API is offline.
+                    {signupMode
+                      ? "Accounts keep collections, environments and mock endpoints synced across sessions."
+                      : "Credentials establish a seven-day operator session. Local fallback opens a demo node when the API is offline."}
                   </p>
                 </div>
 
                 <div className="space-y-4">
+                  {signupMode && (
+                    <label className="block">
+                      <span className="mb-2 block font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                        Operator name
+                      </span>
+                      <div className="group flex items-center gap-2.5 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-app)] px-3 transition-colors focus-within:border-[var(--border-accent)]">
+                        <UserRound
+                          size={14}
+                          className="shrink-0 text-[var(--text-faint)] group-focus-within:text-[var(--accent-ink)]"
+                        />
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(event) => setName(event.target.value)}
+                          autoComplete="name"
+                          className="h-[42px] w-full bg-transparent font-mono text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
+                          placeholder="Ada Lovelace"
+                        />
+                      </div>
+                    </label>
+                  )}
+
                   <label className="block">
                     <span className="mb-2 block font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
                       Operator ID
@@ -259,9 +293,9 @@ export function AuthScreen() {
                         type={showPassword ? "text" : "password"}
                         value={password}
                         onChange={(event) => setPassword(event.target.value)}
-                        autoComplete="current-password"
+                        autoComplete={signupMode ? "new-password" : "current-password"}
                         className="h-[42px] w-full bg-transparent font-mono text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
-                        placeholder="••••••••••••"
+                        placeholder="Enter access key"
                       />
                       <button
                         type="button"
@@ -289,9 +323,28 @@ export function AuthScreen() {
                 >
                   <span className="flex items-center gap-2.5 font-display text-[13px] font-semibold">
                     {busy ? <Spinner size={13} /> : <ShieldCheck size={15} />}
-                    {busy ? "Establishing session…" : "Mount workspace"}
+                    {busy
+                      ? signupMode
+                        ? "Creating account…"
+                        : "Establishing session…"
+                      : signupMode
+                      ? "Create account"
+                      : "Mount workspace"}
                   </span>
                   <ArrowRight size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode(signupMode ? "login" : "signup");
+                    setError("");
+                  }}
+                  className="mt-3 w-full text-center font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent-ink)]"
+                >
+                  {signupMode
+                    ? "Already have a session? Sign in"
+                    : "New here? Create an account"}
                 </button>
 
                 <div className="mt-4 flex items-center gap-3">

@@ -16,13 +16,16 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Pencil,
+  Plus,
   RotateCcw,
   ShieldCheck,
   Sun,
   Terminal,
+  Trash2,
   UserRound,
 } from "lucide-react";
-import { API_BASE_URL, MOCK_ENDPOINT_ID, STORAGE_KEYS } from "@/lib/constants";
+import { API_BASE_URL, STORAGE_KEYS } from "@/lib/constants";
 import { useWorkspace } from "@/lib/workspace-store";
 import { removeStorage } from "@/lib/storage";
 import {
@@ -32,7 +35,7 @@ import {
 import { formatBytes } from "@/lib/interpolation";
 import { Segmented } from "@/components/ui/Segmented";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/Dialogs";
+import { ConfirmDialog, PromptDialog } from "@/components/ui/Dialogs";
 import { cx } from "@/lib/cx";
 
 const SHORTCUTS = [
@@ -63,10 +66,24 @@ export function SettingsView() {
     webhookEvents,
     tabs,
     notify,
+    workspaces,
+    activeWorkspaceId,
+    activeWorkspaceName,
+    workspacePersistence,
+    switchWorkspace,
+    createWorkspace,
+    renameWorkspace,
+    deleteWorkspace,
+    endpoints,
+    activeEndpointId,
   } = useWorkspace();
 
   const [confirmReset, setConfirmReset] = useState(false);
   const [importError, setImportError] = useState("");
+  const [workspacePrompt, setWorkspacePrompt] = useState<"new" | "rename" | null>(
+    null
+  );
+  const [workspaceToDelete, setWorkspaceToDelete] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const storageBytes = (() => {
@@ -126,9 +143,10 @@ export function SettingsView() {
           <h1 className="font-display text-[24px] font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
             Calibration
           </h1>
-          <p className="mt-1 max-w-[560px] text-[12.5px] leading-relaxed text-[var(--text-muted)]">
-            Appearance, persistence and session controls for this local instrument.
-            Everything below is stored in this browser only.
+          <p className="mt-1 max-w-[620px] text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+            Appearance, persistence and session controls. Remote sessions sync
+            workspaces to MongoDB through the Relay API; demo sessions stay in
+            this browser.
           </p>
         </div>
       </div>
@@ -225,6 +243,7 @@ export function SettingsView() {
                   type="button"
                   role="switch"
                   aria-checked={settings.explorerOpen}
+                  aria-label="Collections panel"
                   onClick={() => setExplorerOpen(!settings.explorerOpen)}
                   className={cx(
                     "relative h-[19px] w-[34px] rounded-full p-[2px] transition-colors",
@@ -315,6 +334,111 @@ export function SettingsView() {
 
         <section className="rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
+            <Boxes size={14} className="text-[var(--accent-ink)]" />
+            <span className="font-display text-[13px] font-semibold tracking-[-0.01em]">
+              Workspaces
+            </span>
+            <span
+              className={cx(
+                "ml-auto rounded-[3px] border px-1.5 py-[1px] font-mono text-[8.5px] uppercase tracking-[0.08em]",
+                workspacePersistence === "error"
+                  ? "border-[color-mix(in_srgb,var(--semantic-error)_28%,transparent)] text-[var(--semantic-error)]"
+                  : workspacePersistence === "local"
+                  ? "border-[color-mix(in_srgb,var(--semantic-warning)_28%,transparent)] text-[var(--semantic-warning)]"
+                  : "border-[color-mix(in_srgb,var(--semantic-success)_28%,transparent)] text-[var(--semantic-success)]"
+              )}
+            >
+              {workspacePersistence}
+            </span>
+          </div>
+          <div className="p-4">
+            <div className="space-y-1.5">
+              {workspaces.map((workspace) => {
+                const active = workspace.id === activeWorkspaceId;
+                return (
+                  <div
+                    key={workspace.id}
+                    className={cx(
+                      "flex items-center gap-2 rounded-[5px] border px-2.5 py-2",
+                      active
+                        ? "border-[var(--border-accent)] bg-[var(--bg-active)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-app)]"
+                    )}
+                  >
+                    <span
+                      className={cx(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        active
+                          ? "bg-[var(--accent)]"
+                          : "bg-[var(--text-faint)]"
+                      )}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                        {workspace.name}
+                        {workspace.isDefault && (
+                          <span className="ml-2 rounded-[3px] border border-[var(--border-subtle)] px-1 font-mono text-[8px] uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                            default
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate font-mono text-[9.5px] text-[var(--text-faint)]">
+                        {workspace.id === "local-workspace"
+                          ? "browser only"
+                          : workspace.description || "remote workspace"}
+                      </div>
+                    </div>
+                    {!active && (
+                      <button
+                        type="button"
+                        onClick={() => void switchWorkspace(workspace.id)}
+                        className="rounded-[4px] border border-[var(--border-default)] px-2 py-1 text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-accent)] hover:text-[var(--accent-ink)]"
+                      >
+                        Switch
+                      </button>
+                    )}
+                    {active && (
+                      <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--accent-ink)]">
+                        active
+                      </span>
+                    )}
+                    {session?.mode === "remote" && workspaces.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setWorkspaceToDelete(workspace.id)}
+                        aria-label={`Delete ${workspace.name}`}
+                        className="text-[var(--text-faint)] transition-colors hover:text-[var(--semantic-error)]"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Plus size={12} />}
+                onClick={() => setWorkspacePrompt("new")}
+              >
+                New workspace
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Pencil size={12} />}
+                onClick={() => setWorkspacePrompt("rename")}
+              >
+                Rename “{activeWorkspaceName}”
+              </Button>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
             <Database size={14} className="text-[var(--accent-ink)]" />
             <span className="font-display text-[13px] font-semibold tracking-[-0.01em]">
               Persistence
@@ -333,6 +457,7 @@ export function SettingsView() {
                 { label: "Open tabs", value: tabs.length, icon: <Boxes size={11} /> },
                 { label: "History", value: history.length, icon: <RotateCcw size={11} /> },
                 { label: "Webhook events", value: webhookEvents.length, icon: <HardDrive size={11} /> },
+                { label: "Endpoints", value: endpoints.length, icon: <Boxes size={11} /> },
                 { label: "Active env", value: activeEnv?.name ?? "—", icon: <Globe2 size={11} /> },
               ].map((stat) => (
                 <div
@@ -479,7 +604,7 @@ export function SettingsView() {
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[var(--text-faint)]">webhook ingress</span>
-                <span className="text-[var(--text-secondary)]">/api/mock/{MOCK_ENDPOINT_ID}</span>
+                <span className="text-[var(--text-secondary)]">/api/mock/{activeEndpointId}</span>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[var(--text-faint)]">event stream</span>
@@ -490,7 +615,7 @@ export function SettingsView() {
                 <span className="text-[var(--accent-ink)]">{"{{variable}}"}</span>
               </div>
               <a
-                href={`${API_BASE_URL}/api/endpoints/${MOCK_ENDPOINT_ID}/rules`}
+                href={`${API_BASE_URL}/api/endpoints/${activeEndpointId}`}
                 target="_blank"
                 rel="noreferrer"
                 className="mt-2 flex items-center justify-between gap-3 rounded-[4px] border border-[var(--border-subtle)] px-2.5 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-accent)] hover:text-[var(--text-primary)]"
@@ -506,6 +631,47 @@ export function SettingsView() {
           Relay is a local-first instrument · no telemetry leaves this host
         </p>
       </div>
+
+      <PromptDialog
+        open={workspacePrompt === "new"}
+        onClose={() => setWorkspacePrompt(null)}
+        title="New workspace"
+        description="Remote workspaces persist collections, environments and active environment separately."
+        label="Workspace name"
+        placeholder="e.g. Payments platform"
+        confirmLabel="Create workspace"
+        onSubmit={(name) => {
+          void createWorkspace(name);
+        }}
+      />
+
+      <PromptDialog
+        open={workspacePrompt === "rename"}
+        onClose={() => setWorkspacePrompt(null)}
+        title="Rename workspace"
+        label="Workspace name"
+        initialValue={activeWorkspaceName}
+        confirmLabel="Save name"
+        onSubmit={(name) => {
+          void renameWorkspace(name);
+        }}
+      />
+
+      <ConfirmDialog
+        open={workspaceToDelete !== null}
+        onClose={() => setWorkspaceToDelete(null)}
+        title="Delete workspace?"
+        description={`“${
+          workspaces.find((workspace) => workspace.id === workspaceToDelete)?.name ??
+          "This workspace"
+        }” and its collections, environments and endpoint links will be removed. This cannot be undone.`}
+        confirmLabel="Delete workspace"
+        tone="danger"
+        onConfirm={() => {
+          if (workspaceToDelete) void deleteWorkspace(workspaceToDelete);
+          setWorkspaceToDelete(null);
+        }}
+      />
 
       <ConfirmDialog
         open={confirmReset}

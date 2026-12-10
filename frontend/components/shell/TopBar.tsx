@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, PanelLeft, Search, Sun, UserRound } from "lucide-react";
+import { Layers, Moon, PanelLeft, Search, Sun, UserRound } from "lucide-react";
 import { useWorkspace } from "@/lib/workspace-store";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Kbd } from "@/components/ui/Kbd";
@@ -30,6 +30,10 @@ export function TopBar({
     toggleTheme,
     sseStatus,
     session,
+    workspaces,
+    activeWorkspaceId,
+    workspacePersistence,
+    switchWorkspace,
   } = useWorkspace();
   const initials = session?.user.name
     .split(" ")
@@ -130,6 +134,33 @@ export function TopBar({
           <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
             {sseStatus === "live" ? "stream live" : sseStatus}
           </span>
+        </div>
+
+        <div className="hidden h-[34px] items-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-[9px] lg:flex">
+          <CustomSelect
+            value={activeWorkspaceId ?? ""}
+            onChange={(id) => void switchWorkspace(id)}
+            ariaLabel="Active workspace"
+            width={210}
+            options={workspaces.map((workspace) => ({
+              value: workspace.id,
+              label: workspace.name,
+              description:
+                workspace.id === activeWorkspaceId
+                  ? workspacePersistence === "saving"
+                    ? "syncing…"
+                    : workspacePersistence === "error"
+                    ? "sync error"
+                    : session?.mode === "local"
+                    ? "browser only"
+                    : "synced"
+                  : workspace.description || "workspace",
+              badge: workspace.id === activeWorkspaceId ? "active" : undefined,
+            }))}
+            icon={<Layers size={12} className="shrink-0 text-[var(--text-muted)]" />}
+            triggerClassName="h-auto font-mono !text-[10px] uppercase tracking-[0.03em] text-[var(--text-primary)]"
+            dense
+          />
         </div>
 
         <div className="hidden h-[34px] items-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-[9px] md:flex">

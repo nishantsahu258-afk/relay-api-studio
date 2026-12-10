@@ -26,6 +26,17 @@ import { IconButton } from "@/components/ui/IconButton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CodeViewer } from "@/components/ui/CodeViewer";
 import { ConfirmDialog } from "@/components/ui/Dialogs";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { cx } from "@/lib/cx";
 
 type Filter = "all" | Method;
@@ -78,6 +89,37 @@ export function HistoryView() {
     ...METHODS.slice(0, 5).map((method) => ({ value: method as Filter, label: method })),
   ];
 
+  const latencyData = useMemo(
+    () =>
+      history
+        .slice(0, 24)
+        .reverse()
+        .map((entry, index) => ({
+          index,
+          time: entry.time,
+          status: entry.status,
+          label: formatClock(entry.timestamp),
+        })),
+    [history]
+  );
+
+  const statusMix = useMemo(() => {
+    const counts = { "2xx": 0, "3xx": 0, "4xx": 0, err: 0 };
+    history.forEach((entry) => {
+      if (entry.status === 0) counts.err += 1;
+      else if (entry.status < 300) counts["2xx"] += 1;
+      else if (entry.status < 400) counts["3xx"] += 1;
+      else if (entry.status < 500) counts["4xx"] += 1;
+      else counts.err += 1;
+    });
+    return [
+      { label: "2xx", value: counts["2xx"], color: "var(--semantic-success)" },
+      { label: "3xx", value: counts["3xx"], color: "var(--semantic-info)" },
+      { label: "4xx", value: counts["4xx"], color: "var(--semantic-warning)" },
+      { label: "err", value: counts.err, color: "var(--semantic-error)" },
+    ].filter((item) => item.value > 0);
+  }, [history]);
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden xl:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col border-b border-[var(--border-subtle)] xl:border-b-0 xl:border-r">
@@ -108,6 +150,95 @@ export function HistoryView() {
               Clear ledger
             </button>
           </div>
+
+          {history.length > 1 && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_150px]">
+              <div className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 pb-0.5 pt-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="eyebrow">latency</span>
+                  <span className="font-mono text-[9px] text-[var(--text-faint)]">
+                    last {latencyData.length} · ms
+                  </span>
+                </div>
+                <div className="h-[54px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={latencyData}
+                      margin={{ top: 4, right: 2, left: 2, bottom: 0 }}
+                    >
+                      <defs>
+                        <linearGradient
+                          id="relay-latency-fill"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="0%"
+                            stopColor="var(--accent)"
+                            stopOpacity={0.35}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor="var(--accent)"
+                            stopOpacity={0.02}
+                          />
+                        </linearGradient>
+                      </defs>
+                      <XAxis dataKey="label" hide />
+                      <YAxis hide domain={[0, "dataMax"]} />
+                      <Tooltip content={<ChartTip unit="ms" />} />
+                      <Area
+                        type="monotone"
+                        dataKey="time"
+                        name="latency"
+                        stroke="var(--accent)"
+                        strokeWidth={1.4}
+                        fill="url(#relay-latency-fill)"
+                        isAnimationActive={false}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+              <div className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 pb-0.5 pt-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="eyebrow">status mix</span>
+                  <span className="font-mono text-[9px] text-[var(--text-faint)]">
+                    {history.length}
+                  </span>
+                </div>
+                <div className="h-[54px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={statusMix}
+                      margin={{ top: 6, right: 2, left: 2, bottom: 0 }}
+                    >
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 8, fill: "var(--text-faint)" }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis hide />
+                      <Tooltip content={<ChartTip />} />
+                      <Bar
+                        dataKey="value"
+                        name="requests"
+                        radius={[2, 2, 0, 0]}
+                        isAnimationActive={false}
+                      >
+                        {statusMix.map((item) => (
+                          <Cell key={item.label} fill={item.color} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <div className="flex min-w-[180px] flex-1 items-center gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1.5 focus-within:border-[var(--border-accent)]">
@@ -336,6 +467,31 @@ export function HistoryView() {
         tone="danger"
         onConfirm={clearHistory}
       />
+    </div>
+  );
+}
+
+function ChartTip({
+  active,
+  payload,
+  label,
+  unit,
+}: {
+  active?: boolean;
+  payload?: Array<{ value?: number | string; name?: string; color?: string }>;
+  label?: string;
+  unit?: string;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1 font-mono text-[9px] text-[var(--text-secondary)] shadow-[var(--shadow-panel)]">
+      {label && <span className="text-[var(--text-faint)]">{label} </span>}
+      {payload.map((item, index) => (
+        <span key={`${item.name ?? "v"}-${index}`} style={{ color: item.color }}>
+          {item.name}: {item.value}
+          {unit ? ` ${unit}` : ""}
+        </span>
+      ))}
     </div>
   );
 }

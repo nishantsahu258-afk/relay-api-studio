@@ -14,13 +14,17 @@ export function RequestTabs() {
     activeTab,
     selectTab,
     closeTab,
+    closeTabs,
     saveTab,
     createRequest,
     dirtyTabIds,
     collections,
     duplicateRequest,
   } = useWorkspace();
-  const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const [pendingClose, setPendingClose] = useState<{
+    ids: string[];
+    label: string;
+  } | null>(null);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -30,12 +34,32 @@ export function RequestTabs() {
 
   const attemptClose = (requestId: string) => {
     const closed = closeTab(requestId);
-    if (!closed) setConfirmClose(requestId);
+    if (!closed) {
+      const tab = tabs.find((item) => item.requestId === requestId);
+      setPendingClose({
+        ids: [requestId],
+        label: `“${tab?.draft.name ?? "This request"}”`,
+      });
+    }
   };
 
-  const pendingTab = tabs.find((tab) => tab.requestId === confirmClose);
+  const attemptCloseMany = (requestIds: string[]) => {
+    if (requestIds.length === 0) return;
+    if (closeTabs(requestIds)) return;
+    setPendingClose({
+      ids: requestIds,
+      label:
+        requestIds.length === 1
+          ? `“${
+              tabs.find((tab) => tab.requestId === requestIds[0])?.draft.name ??
+              "This request"
+            }”`
+          : `${requestIds.length} tabs`,
+    });
+  };
+
   const pendingCollection = collections.find(
-    (collection) => collection.id === pendingTab?.collectionId
+    (collection) => collection.id === tabs.find((tab) => tab.requestId === pendingClose?.ids[0])?.collectionId
   );
 
   const menuTab = tabs.find((tab) => tab.requestId === menu?.requestId);
@@ -69,17 +93,17 @@ export function RequestTabs() {
         id: "close-others",
         label: "Close other tabs",
         onSelect: () => {
-          tabs
-            .filter((tab) => tab.requestId !== menuTab.requestId)
-            .forEach((tab) => closeTab(tab.requestId, true));
+          attemptCloseMany(
+            tabs
+              .filter((tab) => tab.requestId !== menuTab.requestId)
+              .map((tab) => tab.requestId)
+          );
         },
       },
       {
         id: "close-all",
         label: "Close all tabs",
-        onSelect: () => {
-          tabs.forEach((tab) => closeTab(tab.requestId, true));
-        },
+        onSelect: () => attemptCloseMany(tabs.map((tab) => tab.requestId)),
       },
     ];
   };
@@ -195,18 +219,18 @@ export function RequestTabs() {
       />
 
       <ConfirmDialog
-        open={confirmClose !== null}
-        onClose={() => setConfirmClose(null)}
+        open={pendingClose !== null}
+        onClose={() => setPendingClose(null)}
         title="Discard unsaved changes?"
-        description={`“${pendingTab?.draft.name ?? "This request"}” has changes that were never saved to “${
+        description={`${pendingClose?.label ?? "This request"} has changes that were never saved to “${
           pendingCollection?.name ?? "the collection"
-        }”. Closing the tab discards them.`}
+        }”. Closing discards them.`}
         confirmLabel="Discard & close"
         cancelLabel="Keep editing"
         tone="danger"
         onConfirm={() => {
-          if (confirmClose) closeTab(confirmClose, true);
-          setConfirmClose(null);
+          if (pendingClose) closeTabs(pendingClose.ids, true);
+          setPendingClose(null);
         }}
       />
     </div>

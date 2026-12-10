@@ -18,6 +18,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Node scripts (e2e smoke test) are not part of the Next.js lint scope.
+    "e2e/**",
   ]),
 ]);
 

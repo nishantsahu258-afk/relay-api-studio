@@ -27,8 +27,16 @@ export interface RequestHeader {
   enabled?: boolean;
 }
 
+export interface FolderItem {
+  id: string;
+  name: string;
+  parentId?: string | null;
+  open: boolean;
+}
+
 export interface ApiRequestItem {
   id: string;
+  folderId?: string | null;
   name: string;
   description?: string;
   method: Method;
@@ -45,6 +53,7 @@ export interface CollectionItem {
   description?: string;
   open: boolean;
   updatedAt?: number;
+  folders?: FolderItem[];
   requests: ApiRequestItem[];
 }
 
@@ -71,6 +80,18 @@ export interface Session {
     email: string;
   };
   mode: "remote" | "local";
+}
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  description: string;
+  isDefault?: boolean;
+  activeEnvironmentId?: string;
+  collections?: CollectionItem[];
+  environments?: Environment[];
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface RequestTab {
@@ -130,10 +151,22 @@ export interface WorkspaceSettings {
 }
 
 export interface MockRule {
+  id?: string;
   endpointId?: string;
   headerKey: string;
   headerValue: string;
   statusCode: number;
   delayMs: number;
   responseBody: string;
+  enabled?: boolean;
+}
+
+export interface MockEndpoint {
+  id: string;
+  endpointId: string;
+  name: string;
+  isDemo?: boolean;
+  rules: MockRule[];
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }

@@ -54,6 +54,10 @@ export const STORAGE_KEYS = {
   history: "relay.history.v3",
   session: "relay.session.v3",
   settings: "relay.settings.v3",
+  workspaces: "relay.workspaces.v3",
+  activeWorkspace: "relay.activeWorkspace.v3",
+  endpoints: "relay.endpoints.v3",
+  activeEndpoint: "relay.activeEndpoint.v3",
 } as const;
 
 const seedRequest = (
@@ -64,9 +68,11 @@ const seedRequest = (
   url: string,
   headers: ApiRequestItem["headers"],
   body = "",
-  bodyType: ApiRequestItem["bodyType"] = "json"
+  bodyType: ApiRequestItem["bodyType"] = "json",
+  folderId: string | null = null
 ): ApiRequestItem => ({
   id,
+  folderId,
   name,
   description,
   method,
@@ -144,6 +150,15 @@ export const INITIAL_COLLECTIONS: CollectionItem[] = [
     name: "Auth & Users",
     description: "Session verification and profile mutation endpoints.",
     open: false,
+    folders: [
+      { id: "fld-auth-sessions", name: "Sessions", parentId: null, open: true },
+      {
+        id: "fld-auth-profiles",
+        name: "Profiles",
+        parentId: "fld-auth-sessions",
+        open: true,
+      },
+    ],
     requests: [
       seedRequest(
         "req-verify-session",
@@ -153,7 +168,8 @@ export const INITIAL_COLLECTIONS: CollectionItem[] = [
         "{{base_url}}/todos/1",
         [{ key: "Authorization", value: "Bearer {{api_token}}", enabled: true }],
         "",
-        "none"
+        "none",
+        "fld-auth-sessions"
       ),
       seedRequest(
         "req-patch-profile",
@@ -165,7 +181,9 @@ export const INITIAL_COLLECTIONS: CollectionItem[] = [
           { key: "Content-Type", value: "application/json", enabled: true },
           { key: "X-Workspace", value: "{{workspace_id}}", enabled: true },
         ],
-        JSON.stringify({ name: "Nishant", role: "engineer" }, null, 2)
+        JSON.stringify({ name: "Nishant", role: "engineer" }, null, 2),
+        "json",
+        "fld-auth-profiles"
       ),
     ],
   },
@@ -329,6 +347,7 @@ export const INITIAL_ENVIRONMENTS: Environment[] = [
 ];
 
 export const DEFAULT_MOCK_RULE: MockRule = {
+  id: "rule-default",
   endpointId: MOCK_ENDPOINT_ID,
   headerKey: "x-mock-mode",
   headerValue: "rate-limit",
@@ -339,7 +358,10 @@ export const DEFAULT_MOCK_RULE: MockRule = {
     null,
     2
   ),
+  enabled: true,
 };
+
+export const LOCAL_WORKSPACE_ID = "local-workspace";
 
 export const INITIAL_WEBHOOKS: WebhookEvent[] = [
   {

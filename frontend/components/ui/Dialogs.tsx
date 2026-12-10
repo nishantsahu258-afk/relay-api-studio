@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -110,12 +110,21 @@ export function PromptDialog({
   const [optional, setOptional] = useState(initialOptional);
   const [touched, setTouched] = useState(false);
 
+  // Seed the fields from the caller whenever the dialog opens (or the caller's
+  // prefill changes). Without this, a rename dialog opened twice keeps the
+  // previous, now-stale, value.
+  useEffect(() => {
+    if (open) {
+      setValue(initialValue ?? "");
+      setOptional(initialOptional ?? "");
+      setTouched(false);
+    }
+  }, [open, initialValue, initialOptional]);
+
   const submit = () => {
     setTouched(true);
     if (!value.trim()) return;
     onSubmit(value.trim(), optional.trim());
-    setValue("");
-    setOptional("");
     setTouched(false);
     onClose();
   };

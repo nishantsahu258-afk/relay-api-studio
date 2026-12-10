@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { ReactNode, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -19,6 +19,7 @@ import {
 import {
   ApiRequestItem,
   CollectionItem,
+  FolderItem,
 } from "@/types/relay";
 import { METHOD_VAR } from "@/lib/constants";
 import { useWorkspace } from "@/lib/workspace-store";
@@ -32,6 +33,13 @@ type MenuState =
   | {
       x: number;
       y: number;
+      kind: "folder";
+      collection: CollectionItem;
+      folder: FolderItem;
+    }
+  | {
+      x: number;
+      y: number;
       kind: "request";
       collection: CollectionItem;
       request: ApiRequestItem;
@@ -41,10 +49,21 @@ type MenuState =
 type PromptState =
   | { kind: "new-collection" }
   | { kind: "rename-collection"; collection: CollectionItem }
+  | {
+      kind: "new-folder";
+      collection: CollectionItem;
+      parentId: string | null;
+    }
+  | { kind: "rename-folder"; collection: CollectionItem; folder: FolderItem }
   | null;
 
 type ConfirmState =
   | { kind: "delete-collection"; collection: CollectionItem }
+  | {
+      kind: "delete-folder";
+      collection: CollectionItem;
+      folder: FolderItem;
+    }
   | { kind: "delete-request"; collection: CollectionItem; request: ApiRequestItem }
   | null;
 
@@ -61,6 +80,10 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
     duplicateRequest,
     deleteRequest,
     moveRequest,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    toggleFolder,
     openExport,
     notify,
   } = useWorkspace();
@@ -90,6 +113,7 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
         return {
           ...collection,
           open: true,
+          folders: [],
           requests: collectionMatch ? collection.requests : requests,
           _match: collectionMatch || requests.length > 0,
         };
@@ -141,6 +165,17 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
           onSelect: () => createRequest(menu.collection.id),
         },
         {
+          id: "new-folder",
+          label: "New folder",
+          icon: <FolderPlus size={12} />,
+          onSelect: () =>
+            setPrompt({
+              kind: "new-folder",
+              collection: menu.collection,
+              parentId: null,
+            }),
+        },
+        {
           id: "rename",
           label: "Rename collection",
           icon: <Pencil size={12} />,
@@ -160,6 +195,56 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
           icon: <Trash2 size={12} />,
           danger: true,
           onSelect: () => setConfirm({ kind: "delete-collection", collection: menu.collection }),
+        },
+      ];
+    }
+    if (menu.kind === "folder") {
+      return [
+        {
+          id: "new-request",
+          label: "New request here",
+          icon: <Plus size={13} />,
+          onSelect: () => {
+            createRequest(menu.collection.id, menu.folder.id);
+            if (!menu.folder.open) {
+              toggleFolder(menu.collection.id, menu.folder.id);
+            }
+          },
+        },
+        {
+          id: "new-subfolder",
+          label: "New subfolder",
+          icon: <FolderPlus size={12} />,
+          onSelect: () =>
+            setPrompt({
+              kind: "new-folder",
+              collection: menu.collection,
+              parentId: menu.folder.id,
+            }),
+        },
+        {
+          id: "rename",
+          label: "Rename folder",
+          icon: <Pencil size={12} />,
+          onSelect: () =>
+            setPrompt({
+              kind: "rename-folder",
+              collection: menu.collection,
+              folder: menu.folder,
+            }),
+        },
+        { id: "sep", label: "", separator: true },
+        {
+          id: "delete",
+          label: "Delete folder",
+          icon: <Trash2 size={12} />,
+          danger: true,
+          onSelect: () =>
+            setConfirm({
+              kind: "delete-folder",
+              collection: menu.collection,
+              folder: menu.folder,
+            }),
         },
       ];
     }
@@ -209,6 +294,211 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
           }),
       },
     ];
+  };
+
+  const renderRequest = (
+    collection: CollectionItem,
+    request: ApiRequestItem
+  ) => {
+    const active = activeTab?.requestId === request.id;
+    const dirty = dirtyTabIds.has(request.id);
+    return (
+      <div
+        key={request.id}
+        draggable
+        onDragStart={() => {
+          setDragging({
+            requestId: request.id,
+            collectionId: collection.id,
+          });
+        }}
+        onDragEnd={() => {
+          setDragging(null);
+          setDropTarget(null);
+        }}
+        className={cx(
+          "group/request flex min-h-[30px] items-center rounded-[4px] pr-0.5 transition-colors",
+          active
+            ? "bg-[color-mix(in_srgb,var(--accent)_15%,var(--bg-surface))] shadow-[inset_2px_0_var(--accent)]"
+            : "hover:bg-[var(--bg-soft)]"
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            openRequest(collection.id, request);
+            onNavigate?.();
+          }}
+          onDoubleClick={() => openRequest(collection.id, request)}
+          className="flex min-w-0 flex-1 items-center gap-2 py-[6px] pl-2 text-left"
+        >
+          <span
+            className="method-mark shrink-0"
+            style={{ color: METHOD_VAR[request.method] }}
+          >
+            {request.method}
+          </span>
+          <span
+            className={cx(
+              "truncate text-[11px]",
+              active
+                ? "text-[var(--text-primary)]"
+                : "text-[var(--text-muted)] group-hover/request:text-[var(--text-primary)]"
+            )}
+          >
+            {request.name}
+          </span>
+          {dirty && (
+            <span
+              className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+              data-tip="Unsaved draft"
+            />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({
+              x: rect.right - 4,
+              y: rect.bottom + 4,
+              kind: "request",
+              collection,
+              request,
+            });
+          }}
+          className={cx(
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]",
+            active ? "opacity-100" : "opacity-0 group-hover/request:opacity-100"
+          )}
+          aria-label={`Actions for ${request.name}`}
+        >
+          <MoreHorizontal size={12} />
+        </button>
+      </div>
+    );
+  };
+
+  const renderFolder = (
+    collection: CollectionItem,
+    folder: FolderItem,
+    depth: number
+  ): ReactNode => {
+    const folders = collection.folders ?? [];
+    const childFolders = folders.filter((item) => item.parentId === folder.id);
+    const folderRequests = collection.requests.filter(
+      (request) => request.folderId === folder.id
+    );
+    const isDropTarget = dropTarget === `folder:${folder.id}`;
+
+    return (
+      <div key={folder.id} style={{ marginLeft: depth > 0 ? 8 : 0 }}>
+        <div
+          className={cx(
+            "group/folder flex min-h-[28px] items-center gap-1 rounded-[4px] px-1 transition-colors",
+            isDropTarget && "ring-1 ring-[var(--border-accent)]"
+          )}
+          onDragOver={(event) => {
+            if (!dragging) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setDropTarget(`folder:${folder.id}`);
+          }}
+          onDragLeave={() => setDropTarget(null)}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (dragging) {
+              moveRequest(
+                dragging.collectionId,
+                collection.id,
+                dragging.requestId,
+                folder.id
+              );
+              if (!folder.open) toggleFolder(collection.id, folder.id);
+            }
+            setDragging(null);
+            setDropTarget(null);
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => toggleFolder(collection.id, folder.id)}
+            className="flex h-[24px] w-[16px] shrink-0 items-center justify-center text-[var(--text-faint)] hover:text-[var(--text-secondary)]"
+            aria-label={folder.open ? "Collapse folder" : "Expand folder"}
+          >
+            {folder.open ? (
+              <ChevronDown size={11} />
+            ) : (
+              <ChevronRight size={11} />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleFolder(collection.id, folder.id)}
+            className="flex min-w-0 flex-1 items-center gap-[6px] py-1 text-left"
+          >
+            {folder.open ? (
+              <FolderOpen
+                size={13}
+                strokeWidth={1.6}
+                className="shrink-0 text-[var(--text-faint)]"
+              />
+            ) : (
+              <Folder
+                size={13}
+                strokeWidth={1.6}
+                className="shrink-0 text-[var(--text-faint)]"
+              />
+            )}
+            <span className="min-w-0 flex-1 truncate text-[10.5px] font-medium text-[var(--text-secondary)]">
+              {folder.name}
+            </span>
+            <span className="shrink-0 font-mono text-[9px] text-[var(--text-faint)]">
+              {folderRequests.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setMenu({
+                x: rect.right - 4,
+                y: rect.bottom + 4,
+                kind: "folder",
+                collection,
+                folder,
+              });
+            }}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] opacity-0 group-hover/folder:opacity-100 focus:opacity-100"
+            aria-label={`Actions for ${folder.name}`}
+          >
+            <MoreHorizontal size={11} />
+          </button>
+        </div>
+
+        {folder.open && (
+          <div className="ml-[13px] border-l border-[var(--border-subtle)] pl-1.5">
+            {childFolders.map((child) =>
+              renderFolder(collection, child, depth + 1)
+            )}
+            {folderRequests.map((request) =>
+              renderRequest(collection, request)
+            )}
+            {childFolders.length === 0 && folderRequests.length === 0 && (
+              <button
+                type="button"
+                onClick={() => createRequest(collection.id, folder.id)}
+                className="flex w-full items-center gap-1.5 rounded-[3px] px-2 py-1 text-[10.5px] text-[var(--text-faint)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-ink)]"
+              >
+                <Plus size={10} />
+                Add request
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -285,6 +575,13 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
                 dropTarget === collection.id &&
                 dragging !== null &&
                 dragging.collectionId !== collection.id;
+              const folders = collection.folders ?? [];
+              const topFolders = folders.filter((folder) => !folder.parentId);
+              const rootRequests = collection.requests.filter(
+                (request) => !request.folderId
+              );
+              const isEmpty =
+                collection.requests.length === 0 && folders.length === 0;
               return (
                 <div
                   key={collection.id}
@@ -387,7 +684,13 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
                           {collection.description}
                         </p>
                       )}
-                      {collection.requests.length === 0 ? (
+                      {topFolders.map((folder) =>
+                        renderFolder(collection, folder, 0)
+                      )}
+                      {rootRequests.map((request) =>
+                        renderRequest(collection, request)
+                      )}
+                      {isEmpty ? (
                         <button
                           type="button"
                           onClick={() => createRequest(collection.id)}
@@ -397,89 +700,14 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
                           Add request
                         </button>
                       ) : (
-                        collection.requests.map((request) => {
-                          const active =
-                            activeTab?.requestId === request.id;
-                          const dirty = dirtyTabIds.has(request.id);
-                          return (
-                            <div
-                              key={request.id}
-                              draggable
-                              onDragStart={() => {
-                                setDragging({
-                                  requestId: request.id,
-                                  collectionId: collection.id,
-                                });
-                              }}
-                              onDragEnd={() => {
-                                setDragging(null);
-                                setDropTarget(null);
-                              }}
-                              className={cx(
-                                "group/request flex min-h-[30px] items-center rounded-[4px] pr-0.5 transition-colors",
-                                active
-                                  ? "bg-[color-mix(in_srgb,var(--accent)_15%,var(--bg-surface))] shadow-[inset_2px_0_var(--accent)]"
-                                  : "hover:bg-[var(--bg-soft)]"
-                              )}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  openRequest(collection.id, request);
-                                  onNavigate?.();
-                                }}
-                                onDoubleClick={() => openRequest(collection.id, request)}
-                                className="flex min-w-0 flex-1 items-center gap-2 py-[6px] pl-2 text-left"
-                              >
-                                <span
-                                  className="method-mark shrink-0"
-                                  style={{ color: METHOD_VAR[request.method] }}
-                                >
-                                  {request.method}
-                                </span>
-                                <span
-                                  className={cx(
-                                    "truncate text-[11px]",
-                                    active
-                                      ? "text-[var(--text-primary)]"
-                                      : "text-[var(--text-muted)] group-hover/request:text-[var(--text-primary)]"
-                                  )}
-                                >
-                                  {request.name}
-                                </span>
-                                {dirty && (
-                                  <span
-                                    className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-                                    data-tip="Unsaved draft"
-                                  />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(event) => {
-                                  const rect =
-                                    event.currentTarget.getBoundingClientRect();
-                                  setMenu({
-                                    x: rect.right - 4,
-                                    y: rect.bottom + 4,
-                                    kind: "request",
-                                    collection,
-                                    request,
-                                  });
-                                }}
-                                className={cx(
-                                  "flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]",
-                                  active
-                                    ? "opacity-100"
-                                    : "opacity-0 group-hover/request:opacity-100"
-                                )}
-                                aria-label={`Actions for ${request.name}`}
-                              >
-                                <MoreHorizontal size={12} />
-                              </button>
-                            </div>
-                          );
-                        })
+                        <button
+                          type="button"
+                          onClick={() => createRequest(collection.id)}
+                          className="mt-0.5 flex w-full items-center gap-1.5 rounded-[3px] px-2 py-1 text-[10.5px] text-[var(--text-faint)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-ink)]"
+                        >
+                          <Plus size={10} />
+                          Add request
+                        </button>
                       )}
                     </div>
                   )}
@@ -536,6 +764,8 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
         header={
           menu?.kind === "collection"
             ? menu.collection.name
+            : menu?.kind === "folder"
+            ? menu.folder.name
             : menu?.request.name
         }
       />
@@ -573,6 +803,51 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
         }}
       />
 
+      <PromptDialog
+        open={prompt?.kind === "new-folder"}
+        onClose={() => setPrompt(null)}
+        title="New folder"
+        description="Folders nest inside a collection and can contain requests or further subfolders."
+        label="Folder name"
+        placeholder="e.g. v1 · Auth"
+        confirmLabel="Create folder"
+        onSubmit={(name) => {
+          if (prompt?.kind === "new-folder") {
+            const id = createFolder(
+              prompt.collection.id,
+              name,
+              prompt.parentId
+            );
+            if (prompt.parentId) {
+              const parent = prompt.collection.folders?.find(
+                (folder) => folder.id === prompt.parentId
+              );
+              if (parent && !parent.open) {
+                toggleFolder(prompt.collection.id, parent.id);
+              }
+            }
+            return id;
+          }
+        }}
+      />
+
+      <PromptDialog
+        open={prompt?.kind === "rename-folder"}
+        onClose={() => setPrompt(null)}
+        title="Rename folder"
+        label="Folder name"
+        initialValue={
+          prompt?.kind === "rename-folder" ? prompt.folder.name : ""
+        }
+        confirmLabel="Save name"
+        onSubmit={(name) => {
+          if (prompt?.kind === "rename-folder") {
+            renameFolder(prompt.collection.id, prompt.folder.id, name);
+            notify("success", "Folder renamed");
+          }
+        }}
+      />
+
       <ConfirmDialog
         open={confirm?.kind === "delete-collection"}
         onClose={() => setConfirm(null)}
@@ -587,6 +862,24 @@ export function ExplorerPanel({ onNavigate }: { onNavigate?: () => void }) {
         onConfirm={() => {
           if (confirm?.kind === "delete-collection") {
             deleteCollection(confirm.collection.id);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirm?.kind === "delete-folder"}
+        onClose={() => setConfirm(null)}
+        title="Delete folder?"
+        description={
+          confirm?.kind === "delete-folder"
+            ? `“${confirm.folder.name}” and any subfolders will be removed. Requests inside move back to the collection root.`
+            : ""
+        }
+        confirmLabel="Delete folder"
+        tone="danger"
+        onConfirm={() => {
+          if (confirm?.kind === "delete-folder") {
+            deleteFolder(confirm.collection.id, confirm.folder.id);
           }
         }}
       />

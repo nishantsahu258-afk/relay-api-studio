@@ -14,22 +14,27 @@ import {
   ApiResponseState,
   CollectionItem,
   Environment,
+  FolderItem,
   HistoryEntry,
   Method,
+  MockEndpoint,
+  MockRule,
   RequestAuth,
   RequestTab,
   Session,
   Theme,
   WebhookEvent,
   WorkspaceSettings,
+  WorkspaceSummary,
 } from "@/types/relay";
 import {
   API_BASE_URL,
+  DEFAULT_MOCK_RULE,
   INITIAL_COLLECTIONS,
   INITIAL_ENVIRONMENTS,
   INITIAL_WEBHOOKS,
+  LOCAL_WORKSPACE_ID,
   MOCK_ENDPOINT_ID,
-  MOCK_ENDPOINT_URL,
   STORAGE_KEYS,
 } from "@/lib/constants";
 import { clone, readStorage, removeStorage, writeStorage } from "@/lib/storage";
@@ -40,9 +45,20 @@ import {
 } from "@/lib/interpolation";
 import {
   ApiError,
+  createMockEndpoint,
+  createWorkspace as createWorkspaceRemote,
+  deleteMockEndpoint,
+  deleteWorkspace as deleteWorkspaceRemote,
   fireMockWebhook,
+  getWorkspace,
+  listMockEndpoints,
+  listWorkspaces,
   loginRequest,
   sendProxyRequest,
+  setAuthToken,
+  signupRequest,
+  updateMockEndpoint,
+  updateWorkspace as updateWorkspaceRemote,
 } from "@/lib/api";
 
 export type ToastKind = "success" | "error" | "info";
@@ -58,8 +74,18 @@ interface WorkspaceContextValue {
   hydrated: boolean;
   session: Session | null;
   login: (email: string, password: string) => Promise<void>;
+  signup: (name: string, email: string, password: string) => Promise<void>;
   loginLocal: () => void;
   logout: () => void;
+
+  workspaces: WorkspaceSummary[];
+  activeWorkspaceId: string | null;
+  activeWorkspaceName: string;
+  workspacePersistence: "local" | "loading" | "saving" | "saved" | "error";
+  createWorkspace: (name: string) => Promise<void>;
+  switchWorkspace: (id: string) => Promise<void>;
+  renameWorkspace: (name: string) => Promise<void>;
+  deleteWorkspace: (id: string) => Promise<void>;
 
   collections: CollectionItem[];
   environments: Environment[];
@@ -77,11 +103,12 @@ interface WorkspaceContextValue {
   openRequest: (collectionId: string, request: ApiRequestItem) => void;
   selectTab: (requestId: string) => void;
   closeTab: (requestId: string, force?: boolean) => boolean;
+  closeTabs: (requestIds: string[], force?: boolean) => boolean;
   updateDraft: (patch: Partial<ApiRequestItem>) => void;
   saveActive: () => void;
   saveTab: (requestId: string) => void;
   sendActive: () => Promise<void>;
-  createRequest: (collectionId?: string) => void;
+  createRequest: (collectionId?: string, folderId?: string | null) => void;
 
   createCollection: (name: string, description?: string) => string;
   updateCollection: (id: string, patch: Partial<CollectionItem>) => void;
@@ -91,8 +118,18 @@ interface WorkspaceContextValue {
   moveRequest: (
     fromCollectionId: string,
     toCollectionId: string,
-    requestId: string
+    requestId: string,
+    toFolderId?: string | null
   ) => void;
+
+  createFolder: (
+    collectionId: string,
+    name: string,
+    parentId?: string | null
+  ) => string;
+  renameFolder: (collectionId: string, folderId: string, name: string) => void;
+  deleteFolder: (collectionId: string, folderId: string) => void;
+  toggleFolder: (collectionId: string, folderId: string) => void;
 
   createEnvironment: (name: string) => void;
   updateEnvironment: (
@@ -119,6 +156,14 @@ interface WorkspaceContextValue {
   clearEvents: () => void;
   simulateWebhook: () => Promise<void>;
   sseStatus: SseStatus;
+
+  endpoints: MockEndpoint[];
+  activeEndpoint: MockEndpoint | undefined;
+  activeEndpointId: string;
+  selectEndpoint: (endpointId: string) => void;
+  createEndpoint: (name: string) => Promise<void>;
+  saveEndpointRules: (endpointId: string, rules: MockRule[]) => Promise<void>;
+  deleteEndpoint: (endpointId: string) => Promise<void>;
 
   toasts: ToastMessage[];
   notify: (type: ToastKind, message: string) => void;
@@ -153,6 +198,40 @@ export const EMPTY_AUTH: RequestAuth = {
   value: "",
   addTo: "header",
 };
+
+const LOCAL_ENDPOINT: MockEndpoint = {
+  id: "local-endpoint",
+  endpointId: MOCK_ENDPOINT_ID,
+  name: "Demo ingress",
+  isDemo: true,
+  rules: [{ ...DEFAULT_MOCK_RULE }],
+};
+
+function normalizeRequest(request: ApiRequestItem): ApiRequestItem {
+  return {
+    ...request,
+    folderId: request.folderId ?? null,
+    auth: request.auth ?? clone(EMPTY_AUTH),
+    bodyType: request.bodyType ?? (request.body ? "json" : "none"),
+  };
+}
+
+function normalizeCollection(collection: CollectionItem): CollectionItem {
+  return {
+    ...collection,
+    open: Boolean(collection.open),
+    folders: Array.isArray(collection.folders) ? collection.folders : [],
+    requests: Array.isArray(collection.requests)
+      ? collection.requests.map(normalizeRequest)
+      : [],
+  };
+}
+
+function normalizeCollections(
+  collections: CollectionItem[] | undefined
+): CollectionItem[] {
+  return Array.isArray(collections) ? collections.map(normalizeCollection) : [];
+}
 
 function isTabForExistingRequest(
   tab: RequestTab,
@@ -213,6 +292,11 @@ function appendQuery(target: string, key: string, value: string): string {
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [workspacePersistence, setWorkspacePersistence] = useState<
+    "local" | "loading" | "saving" | "saved" | "error"
+  >("local");
   const [collections, setCollections] =
     useState<CollectionItem[]>(INITIAL_COLLECTIONS);
   const [environments, setEnvironments] =
@@ -234,10 +318,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     INITIAL_WEBHOOKS[0]?.id ?? null
   );
   const [sseStatus, setSseStatus] = useState<SseStatus>("connecting");
+  const [endpoints, setEndpoints] = useState<MockEndpoint[]>([LOCAL_ENDPOINT]);
+  const [activeEndpointId, setActiveEndpointId] = useState<string>(
+    MOCK_ENDPOINT_ID
+  );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [exportId, setExportId] = useState<string | null>(null);
   const [focusUrlRequest, setFocusUrlRequest] = useState(0);
   const toastTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const workspaceSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipWorkspaceSync = useRef(true);
+  const loadedWorkspaceRef = useRef<string | null>(null);
+  const collectionsRef = useRef(collections);
+  const environmentsRef = useRef(environments);
+  const activeEnvIdRef = useRef(activeEnvId);
+
+  useEffect(() => {
+    collectionsRef.current = collections;
+  }, [collections]);
+  useEffect(() => {
+    environmentsRef.current = environments;
+  }, [environments]);
+  useEffect(() => {
+    activeEnvIdRef.current = activeEnvId;
+  }, [activeEnvId]);
 
   // Hydrate once. The server renders a neutral shell to avoid mismatches.
   useEffect(() => {
@@ -267,17 +371,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       null
     );
     const storedHistory = readStorage<HistoryEntry[]>(STORAGE_KEYS.history, []);
+    const storedWorkspaces = readStorage<WorkspaceSummary[]>(
+      STORAGE_KEYS.workspaces,
+      []
+    );
+    const storedActiveWorkspace = readStorage<string | null>(
+      STORAGE_KEYS.activeWorkspace,
+      null
+    );
+    const storedEndpoints = readStorage<MockEndpoint[]>(
+      STORAGE_KEYS.endpoints,
+      []
+    );
+    const storedActiveEndpoint = readStorage<string>(
+      STORAGE_KEYS.activeEndpoint,
+      MOCK_ENDPOINT_ID
+    );
 
     const safeCollections =
       Array.isArray(storedCollections) && storedCollections.length > 0
-        ? storedCollections.map((collection) => ({
-            ...collection,
-            requests: (collection.requests ?? []).map((request) => ({
-              ...request,
-              auth: request.auth ?? clone(EMPTY_AUTH),
-              bodyType: request.bodyType ?? (request.body ? "json" : "none"),
-            })),
-          }))
+        ? normalizeCollections(storedCollections)
         : INITIAL_COLLECTIONS;
     const safeEnvironments =
       Array.isArray(storedEnvironments) && storedEnvironments.length > 0
@@ -294,6 +407,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         : safeEnvironments[0].id
     );
     setHistory(Array.isArray(storedHistory) ? storedHistory : []);
+    setWorkspaces(Array.isArray(storedWorkspaces) ? storedWorkspaces : []);
+    setActiveWorkspaceId(storedActiveWorkspace);
+    setEndpoints(
+      Array.isArray(storedEndpoints) && storedEndpoints.length > 0
+        ? storedEndpoints
+        : [LOCAL_ENDPOINT]
+    );
+    setActiveEndpointId(
+      storedEndpoints.some(
+        (endpoint) => endpoint.endpointId === storedActiveEndpoint
+      )
+        ? storedActiveEndpoint
+        : storedEndpoints[0]?.endpointId ?? MOCK_ENDPOINT_ID
+    );
 
     const validTabs = (Array.isArray(storedTabs) ? storedTabs : []).filter(
       (tab) =>
@@ -359,6 +486,41 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [hydrated, session]);
 
   useEffect(() => {
+    if (hydrated) writeStorage(STORAGE_KEYS.workspaces, workspaces);
+  }, [hydrated, workspaces]);
+  useEffect(() => {
+    if (hydrated) writeStorage(STORAGE_KEYS.activeWorkspace, activeWorkspaceId);
+  }, [hydrated, activeWorkspaceId]);
+  useEffect(() => {
+    if (hydrated) writeStorage(STORAGE_KEYS.endpoints, endpoints);
+  }, [hydrated, endpoints]);
+  useEffect(() => {
+    if (hydrated) writeStorage(STORAGE_KEYS.activeEndpoint, activeEndpointId);
+  }, [hydrated, activeEndpointId]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    setAuthToken(session?.token ?? null);
+  }, [hydrated, session]);
+
+  // Local/demo sessions keep a single browser-only workspace.
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!session || session.mode === "local") {
+      setWorkspacePersistence("local");
+      setWorkspaces([
+        {
+          id: LOCAL_WORKSPACE_ID,
+          name: "Local workspace",
+          description: "Browser-only workspace",
+          isDefault: true,
+        },
+      ]);
+      setActiveWorkspaceId(LOCAL_WORKSPACE_ID);
+    }
+  }, [hydrated, session]);
+
+  useEffect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.dataset.theme = settings.theme;
     document.documentElement.dataset.density = settings.density;
@@ -369,6 +531,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     () => environments.find((env) => env.id === activeEnvId) ?? environments[0],
     [environments, activeEnvId]
   );
+
+  const activeWorkspaceName = useMemo(() => {
+    const workspace = workspaces.find((item) => item.id === activeWorkspaceId);
+    return workspace?.name ?? (session ? "My workspace" : "Local workspace");
+  }, [workspaces, activeWorkspaceId, session]);
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.requestId === activeTabId),
@@ -468,12 +635,363 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     notify("info", "Operator signed out");
   }, [notify]);
 
+  const signup = useCallback(
+    async (name: string, email: string, password: string) => {
+      try {
+        const remote = await signupRequest(name.trim(), email.trim(), password);
+        finishLogin(remote, "Account created — workspace mounted.");
+      } catch (error) {
+        throw new Error(
+          error instanceof Error ? error.message : "Signup failed."
+        );
+      }
+    },
+    [finishLogin]
+  );
+
+  const applyWorkspace = useCallback((workspace: WorkspaceSummary) => {
+    const nextCollections = Array.isArray(workspace.collections)
+      ? normalizeCollections(workspace.collections)
+      : INITIAL_COLLECTIONS;
+    const nextEnvironments =
+      workspace.environments && workspace.environments.length > 0
+        ? workspace.environments
+        : INITIAL_ENVIRONMENTS;
+
+    setActiveWorkspaceId(workspace.id);
+    setCollections(nextCollections);
+    setEnvironments(nextEnvironments);
+    setActiveEnvId(
+      nextEnvironments.some((env) => env.id === workspace.activeEnvironmentId)
+        ? (workspace.activeEnvironmentId as string)
+        : nextEnvironments[0].id
+    );
+    setTabs([]);
+    setActiveTabId(null);
+    setResponses({});
+    loadedWorkspaceRef.current = workspace.id;
+    skipWorkspaceSync.current = true;
+    setWorkspacePersistence("saved");
+  }, []);
+
+  // Pull persistent workspaces after a remote login/signup.
+  useEffect(() => {
+    if (!hydrated || !session || session.mode !== "remote") return;
+    let cancelled = false;
+
+    (async () => {
+      setWorkspacePersistence("loading");
+      try {
+        let list = await listWorkspaces();
+        if (!cancelled && list.length === 0) {
+          const created = await createWorkspaceRemote({
+            name: "My App",
+            collections: collectionsRef.current,
+            environments: environmentsRef.current,
+            activeEnvironmentId: activeEnvIdRef.current,
+          });
+          list = [created];
+        }
+        if (cancelled) return;
+
+        setWorkspaces(list);
+        const preferredId = readStorage<string | null>(
+          STORAGE_KEYS.activeWorkspace,
+          null
+        );
+        const chosen =
+          (preferredId &&
+            list.find((workspace) => workspace.id === preferredId)) ||
+          list.find((workspace) => workspace.isDefault) ||
+          list[0];
+        applyWorkspace(chosen);
+      } catch (error) {
+        if (cancelled) return;
+        setWorkspacePersistence("error");
+        notify(
+          "error",
+          error instanceof Error
+            ? `Workspace sync failed — ${error.message}`
+            : "Workspace sync failed"
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, session?.token]);
+
+  // Debounced snapshot sync: local state stays authoritative for editing, the
+  // server keeps the durable copy.
+  useEffect(() => {
+    if (!hydrated || !session || session.mode !== "remote") return;
+    if (!activeWorkspaceId) return;
+    if (loadedWorkspaceRef.current !== activeWorkspaceId) return;
+    if (skipWorkspaceSync.current) {
+      skipWorkspaceSync.current = false;
+      return;
+    }
+
+    if (workspaceSyncTimer.current) clearTimeout(workspaceSyncTimer.current);
+    setWorkspacePersistence("saving");
+    const targetId = activeWorkspaceId;
+    const snapshot = {
+      collections,
+      environments,
+      activeEnvironmentId: activeEnvId,
+    };
+
+    workspaceSyncTimer.current = setTimeout(async () => {
+      try {
+        const updated = await updateWorkspaceRemote(targetId, snapshot);
+        setWorkspaces((prev) =>
+          prev.map((workspace) =>
+            workspace.id === targetId
+              ? { ...workspace, ...updated }
+              : workspace
+          )
+        );
+        setWorkspacePersistence("saved");
+      } catch {
+        setWorkspacePersistence("error");
+      }
+    }, 900);
+
+    return () => {
+      if (workspaceSyncTimer.current) clearTimeout(workspaceSyncTimer.current);
+    };
+  }, [
+    collections,
+    environments,
+    activeEnvId,
+    hydrated,
+    session,
+    activeWorkspaceId,
+  ]);
+
+  const createWorkspace = useCallback(
+    async (name: string) => {
+      if (!session || session.mode !== "remote") {
+        notify("info", "Sign in to keep multiple persistent workspaces");
+        return;
+      }
+      try {
+        const created = await createWorkspaceRemote({
+          name: name.trim() || "New workspace",
+          collections: INITIAL_COLLECTIONS,
+          environments: INITIAL_ENVIRONMENTS,
+          activeEnvironmentId: INITIAL_ENVIRONMENTS[0].id,
+        });
+        setWorkspaces((prev) => [created, ...prev]);
+        applyWorkspace(created);
+        notify("success", `Workspace “${created.name}” created`);
+      } catch (error) {
+        notify(
+          "error",
+          error instanceof Error ? error.message : "Could not create workspace"
+        );
+      }
+    },
+    [notify, session, applyWorkspace]
+  );
+
+  const switchWorkspace = useCallback(
+    async (id: string) => {
+      if (!session || session.mode !== "remote" || id === activeWorkspaceId) {
+        return;
+      }
+      try {
+        if (workspaceSyncTimer.current) clearTimeout(workspaceSyncTimer.current);
+        if (activeWorkspaceId && loadedWorkspaceRef.current === activeWorkspaceId) {
+          await updateWorkspaceRemote(activeWorkspaceId, {
+            collections,
+            environments,
+            activeEnvironmentId: activeEnvId,
+          });
+        }
+        const workspace = await getWorkspace(id);
+        applyWorkspace(workspace);
+        notify("info", `Switched to “${workspace.name}”`);
+      } catch (error) {
+        notify(
+          "error",
+          error instanceof Error ? error.message : "Could not switch workspace"
+        );
+      }
+    },
+    [
+      session,
+      activeWorkspaceId,
+      collections,
+      environments,
+      activeEnvId,
+      applyWorkspace,
+      notify,
+    ]
+  );
+
+  const renameWorkspace = useCallback(
+    async (name: string) => {
+      if (!activeWorkspaceId) return;
+      if (!session || session.mode !== "remote") {
+        notify("info", "Local workspace names are fixed");
+        return;
+      }
+      try {
+        const updated = await updateWorkspaceRemote(activeWorkspaceId, {
+          name: name.trim() || "Workspace",
+        });
+        setWorkspaces((prev) =>
+          prev.map((workspace) =>
+            workspace.id === updated.id ? { ...workspace, ...updated } : workspace
+          )
+        );
+        notify("success", "Workspace renamed");
+      } catch (error) {
+        notify(
+          "error",
+          error instanceof Error ? error.message : "Could not rename workspace"
+        );
+      }
+    },
+    [activeWorkspaceId, session, notify]
+  );
+
+  const deleteWorkspace = useCallback(
+    async (id: string) => {
+      if (!session || session.mode !== "remote") {
+        notify("info", "Local workspaces cannot be deleted");
+        return;
+      }
+      if (workspaces.length <= 1) {
+        notify("error", "Keep at least one workspace");
+        return;
+      }
+      try {
+        await deleteWorkspaceRemote(id);
+        const remaining = workspaces.filter((workspace) => workspace.id !== id);
+        setWorkspaces(remaining);
+        if (activeWorkspaceId === id) applyWorkspace(remaining[0]);
+        notify("info", "Workspace deleted");
+      } catch (error) {
+        notify(
+          "error",
+          error instanceof Error ? error.message : "Could not delete workspace"
+        );
+      }
+    },
+    [session, workspaces, activeWorkspaceId, applyWorkspace, notify]
+  );
+
+  // ---------------------------------------------------------- mock endpoints
+
+  const refreshEndpoints = useCallback(async () => {
+    try {
+      const list = await listMockEndpoints();
+      const next = list.length > 0 ? list : [LOCAL_ENDPOINT];
+      setEndpoints(next);
+      setActiveEndpointId((prev) =>
+        next.some((endpoint) => endpoint.endpointId === prev)
+          ? prev
+          : next.find((endpoint) => endpoint.isDemo)?.endpointId ??
+            next[0].endpointId
+      );
+    } catch {
+      setEndpoints([LOCAL_ENDPOINT]);
+      setActiveEndpointId(MOCK_ENDPOINT_ID);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || !session) return;
+    void refreshEndpoints();
+  }, [hydrated, session, refreshEndpoints]);
+
+  const activeEndpoint = useMemo(
+    () =>
+      endpoints.find((endpoint) => endpoint.endpointId === activeEndpointId) ??
+      endpoints[0],
+    [endpoints, activeEndpointId]
+  );
+
+  const selectEndpoint = useCallback((endpointId: string) => {
+    setActiveEndpointId(endpointId);
+    setWebhookEvents([]);
+    setSelectedEventId(null);
+  }, []);
+
+  const createEndpoint = useCallback(
+    async (name: string) => {
+      if (!session || session.mode !== "remote") {
+        notify("info", "Sign in to generate persistent mock endpoints");
+        return;
+      }
+      try {
+        const created = await createMockEndpoint({
+          name: name.trim() || "New ingress",
+        });
+        setEndpoints((prev) => [...prev, created]);
+        setActiveEndpointId(created.endpointId);
+        setWebhookEvents([]);
+        setSelectedEventId(null);
+        notify("success", `Mock endpoint ${created.endpointId} generated`);
+      } catch (error) {
+        notify(
+          "error",
+          error instanceof Error ? error.message : "Could not create endpoint"
+        );
+      }
+    },
+    [session, notify]
+  );
+
+  const saveEndpointRules = useCallback(
+    async (endpointId: string, rules: MockRule[]) => {
+      const updated = await updateMockEndpoint(endpointId, { rules });
+      setEndpoints((prev) =>
+        prev.map((endpoint) =>
+          endpoint.endpointId === endpointId ? updated : endpoint
+        )
+      );
+      notify("success", "Fault rules armed on the endpoint");
+    },
+    [notify]
+  );
+
+  const deleteEndpoint = useCallback(
+    async (endpointId: string) => {
+      if (endpoints.length <= 1) {
+        notify("error", "Keep at least one mock endpoint");
+        return;
+      }
+      try {
+        await deleteMockEndpoint(endpointId);
+        const remaining = endpoints.filter(
+          (endpoint) => endpoint.endpointId !== endpointId
+        );
+        setEndpoints(remaining);
+        if (activeEndpointId === endpointId) {
+          setActiveEndpointId(remaining[0].endpointId);
+        }
+        notify("info", "Mock endpoint deleted");
+      } catch (error) {
+        notify(
+          "error",
+          error instanceof Error ? error.message : "Could not delete endpoint"
+        );
+      }
+    },
+    [endpoints, activeEndpointId, notify]
+  );
+
   // Live webhook stream (SSE) — only while a session is open.
   useEffect(() => {
     if (!hydrated || !session) return;
     setSseStatus("connecting");
     const source = new EventSource(
-      `${API_BASE_URL}/api/stream/${MOCK_ENDPOINT_ID}`
+      `${API_BASE_URL}/api/stream/${activeEndpointId}`
     );
     source.onopen = () => setSseStatus("live");
     source.onerror = () => setSseStatus("reconnecting");
@@ -497,7 +1015,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     };
     return () => source.close();
-  }, [hydrated, session]);
+  }, [hydrated, session, activeEndpointId]);
 
   const selectEvent = useCallback((id: string) => {
     setSelectedEventId(id);
@@ -516,17 +1034,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const simulateWebhook = useCallback(async () => {
     try {
-      await fireMockWebhook(MOCK_ENDPOINT_URL, "relay-studio", {
-        event: "order.paid",
-        order_id: `ord_${Math.floor(Math.random() * 90000 + 10000)}`,
-        amount: 49900,
-        currency: "INR",
-      });
+      await fireMockWebhook(
+        `${API_BASE_URL}/api/mock/${activeEndpointId}`,
+        "relay-studio",
+        {
+          event: "order.paid",
+          endpoint: activeEndpointId,
+          order_id: `ord_${Math.floor(Math.random() * 90000 + 10000)}`,
+          amount: 49900,
+          currency: "INR",
+        }
+      );
       notify("success", "Simulated an incoming webhook");
     } catch {
       notify("error", "Mock endpoint unreachable — start the API server on :5000");
     }
-  }, [notify]);
+  }, [activeEndpointId, notify]);
 
   const openRequest = useCallback(
     (collectionId: string, request: ApiRequestItem) => {
@@ -572,6 +1095,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setActiveTabId(
           next[Math.min(index, next.length - 1)]?.requestId ?? null
         );
+      }
+      return true;
+    },
+    [tabs, collections, activeTabId]
+  );
+
+  const closeTabs = useCallback(
+    (requestIds: string[], force = false) => {
+      const idSet = new Set(requestIds);
+      if (idSet.size === 0) return true;
+
+      const dirty = tabs.filter((tab) => {
+        if (!idSet.has(tab.requestId)) return false;
+        const saved = findSavedRequest(
+          collections,
+          tab.collectionId,
+          tab.requestId
+        );
+        return !saved || !sameRequest(saved, tab.draft);
+      });
+      if (dirty.length > 0 && !force) return false;
+
+      const next = tabs.filter((tab) => !idSet.has(tab.requestId));
+      setTabs(next);
+      if (activeTabId && idSet.has(activeTabId)) {
+        setActiveTabId(next[0]?.requestId ?? null);
       }
       return true;
     },
@@ -844,7 +1393,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createRequest = useCallback(
-    (collectionId?: string) => {
+    (collectionId?: string, folderId?: string | null) => {
       let targetId =
         collectionId ?? activeTab?.collectionId ?? collections[0]?.id;
       if (!targetId) {
@@ -855,6 +1404,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             name: "Scratch",
             description: "Quick requests",
             open: true,
+            folders: [],
             requests: [],
             updatedAt: Date.now(),
           },
@@ -864,6 +1414,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         id: `req-${Date.now().toString(36)}-${Math.random()
           .toString(36)
           .slice(2, 5)}`,
+        folderId: folderId ?? null,
         name: "Untitled Request",
         description: "",
         method: "GET",
@@ -971,20 +1522,39 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     (
       fromCollectionId: string,
       toCollectionId: string,
-      requestId: string
+      requestId: string,
+      toFolderId: string | null = null
     ) => {
-      if (fromCollectionId === toCollectionId) return;
-      let moved: ApiRequestItem | undefined;
+      let movedName = "";
       let destinationName = "collection";
+
       setCollections((prev) => {
         const from = prev.find(
           (collection) => collection.id === fromCollectionId
         );
-        moved = from?.requests.find((request) => request.id === requestId);
+        const moved = from?.requests.find(
+          (request) => request.id === requestId
+        );
+        if (!moved) return prev;
+        movedName = moved.name;
         destinationName =
           prev.find((collection) => collection.id === toCollectionId)?.name ??
           destinationName;
+        const updatedMoved = { ...moved, folderId: toFolderId ?? null };
+
         return prev.map((collection) => {
+          if (
+            collection.id === fromCollectionId &&
+            fromCollectionId === toCollectionId
+          ) {
+            return {
+              ...collection,
+              updatedAt: Date.now(),
+              requests: collection.requests.map((request) =>
+                request.id === requestId ? updatedMoved : request
+              ),
+            };
+          }
           if (collection.id === fromCollectionId) {
             return {
               ...collection,
@@ -994,17 +1564,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               ),
             };
           }
-          if (collection.id === toCollectionId && moved) {
+          if (collection.id === toCollectionId) {
             return {
               ...collection,
               open: true,
               updatedAt: Date.now(),
-              requests: [...collection.requests, moved],
+              requests: [...collection.requests, updatedMoved],
             };
           }
           return collection;
         });
       });
+
       setTabs((prev) =>
         prev.map((tab) =>
           tab.requestId === requestId
@@ -1012,7 +1583,113 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             : tab
         )
       );
-      if (moved) notify("success", `Moved to “${destinationName}”`);
+      if (movedName) {
+        notify("success", `Moved “${movedName}” to “${destinationName}”`);
+      }
+    },
+    [notify]
+  );
+
+  const createFolder = useCallback(
+    (collectionId: string, name: string, parentId?: string | null) => {
+      const id = `fld-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 5)}`;
+      const folder: FolderItem = {
+        id,
+        name: name.trim() || "New folder",
+        parentId: parentId ?? null,
+        open: true,
+      };
+      setCollections((prev) =>
+        prev.map((collection) =>
+          collection.id === collectionId
+            ? {
+                ...collection,
+                updatedAt: Date.now(),
+                folders: [...(collection.folders ?? []), folder],
+              }
+            : collection
+        )
+      );
+      notify("success", `Folder “${folder.name}” created`);
+      return id;
+    },
+    [notify]
+  );
+
+  const renameFolder = useCallback(
+    (collectionId: string, folderId: string, name: string) => {
+      setCollections((prev) =>
+        prev.map((collection) =>
+          collection.id === collectionId
+            ? {
+                ...collection,
+                updatedAt: Date.now(),
+                folders: (collection.folders ?? []).map((folder) =>
+                  folder.id === folderId
+                    ? { ...folder, name: name.trim() || folder.name }
+                    : folder
+                ),
+              }
+            : collection
+        )
+      );
+    },
+    []
+  );
+
+  const toggleFolder = useCallback((collectionId: string, folderId: string) => {
+    setCollections((prev) =>
+      prev.map((collection) =>
+        collection.id === collectionId
+          ? {
+              ...collection,
+              folders: (collection.folders ?? []).map((folder) =>
+                folder.id === folderId
+                  ? { ...folder, open: !folder.open }
+                  : folder
+              ),
+            }
+          : collection
+      )
+    );
+  }, []);
+
+  const deleteFolder = useCallback(
+    (collectionId: string, folderId: string) => {
+      setCollections((prev) =>
+        prev.map((collection) => {
+          if (collection.id !== collectionId) return collection;
+          const folders = collection.folders ?? [];
+          const doomed = new Set<string>([folderId]);
+          let changed = true;
+          while (changed) {
+            changed = false;
+            folders.forEach((folder) => {
+              if (
+                folder.parentId &&
+                doomed.has(folder.parentId) &&
+                !doomed.has(folder.id)
+              ) {
+                doomed.add(folder.id);
+                changed = true;
+              }
+            });
+          }
+          return {
+            ...collection,
+            updatedAt: Date.now(),
+            folders: folders.filter((folder) => !doomed.has(folder.id)),
+            requests: collection.requests.map((request) =>
+              request.folderId && doomed.has(request.folderId)
+                ? { ...request, folderId: null }
+                : request
+            ),
+          };
+        })
+      );
+      notify("info", "Folder removed — its requests moved to the collection root");
     },
     [notify]
   );
@@ -1197,17 +1874,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       const nextCollections = (data.collections as CollectionItem[]).map(
-        (collection) => ({
-          ...collection,
-          open: Boolean(collection.open),
-          requests: Array.isArray(collection.requests)
-            ? collection.requests.map((request) => ({
-                ...request,
-                auth: request.auth ?? clone(EMPTY_AUTH),
-                bodyType: request.bodyType ?? (request.body ? "json" : "none"),
-              }))
-            : [],
-        })
+        (collection) => normalizeCollection(collection)
       );
       const nextEnvironments =
         Array.isArray(data.environments) && data.environments.length > 0
@@ -1239,8 +1906,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     hydrated,
     session,
     login,
+    signup,
     loginLocal,
     logout,
+    workspaces,
+    activeWorkspaceId,
+    activeWorkspaceName,
+    workspacePersistence,
+    createWorkspace,
+    switchWorkspace,
+    renameWorkspace,
+    deleteWorkspace,
     collections,
     environments,
     activeEnv,
@@ -1256,6 +1932,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     openRequest,
     selectTab,
     closeTab,
+    closeTabs,
     updateDraft,
     saveActive,
     saveTab,
@@ -1267,6 +1944,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     duplicateRequest,
     deleteRequest,
     moveRequest,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    toggleFolder,
     createEnvironment,
     updateEnvironment,
     deleteEnvironment,
@@ -1286,6 +1967,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     clearEvents,
     simulateWebhook,
     sseStatus,
+    endpoints,
+    activeEndpoint,
+    activeEndpointId,
+    selectEndpoint,
+    createEndpoint,
+    saveEndpointRules,
+    deleteEndpoint,
     toasts,
     notify,
     dismissToast,
