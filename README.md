@@ -128,6 +128,23 @@ atomic and simple while matching the product's workspace-scoped UX.
 - CORS is permissive in development and requires `CORS_ORIGINS` in production.
 - SSE has heartbeats, a per-endpoint client cap, and dead-client cleanup.
 
+## Deploying the backend to Render
+
+A `render.yaml` blueprint is included at the repo root. It deploys the
+backend (`rootDir: backend`) with the env vars the production build requires:
+
+- `NODE_ENV=production`
+- `JWT_SECRET` (generated; required in production)
+- `CORS_ORIGINS=https://frontend-nishant-sahu1.vercel.app`
+- `MONGO_URI` (optional — without it the backend uses the in-memory store)
+
+Deploy with *New + > Blueprint* in the Render dashboard (or push to GitHub
+and use the Render blueprint button). Then set the frontend env var
+`NEXT_PUBLIC_API_URL` in the Vercel project settings to the new backend URL
+(e.g. `https://relay-api-backend.onrender.com`). Remember that
+`NEXT_PUBLIC_*` values are inlined at build time, so redeploying the
+frontend is needed after changing it.
+
 ## Tests
 
 ```bash

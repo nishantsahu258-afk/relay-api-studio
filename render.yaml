@@ -1,0 +1,24 @@
+# Render blueprint for the Relay backend.
+# Deploy with: https://render.com/deploy (or "New + > Blueprint" in the dashboard).
+#
+# Required production env vars are declared here:
+#   - NODE_ENV=production (enables strict CORS + JWT_SECRET enforcement)
+#   - JWT_SECRET (generated; required in production)
+#   - CORS_ORIGINS (the deployed frontend origin, so browser requests pass)
+# MONGO_URI is optional: without it the backend runs on the in-memory store.
+services:
+  - type: web
+    name: relay-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://frontend-nishant-sahu1.vercel.app
+      # - key: MONGO_URI
+      #   value: mongodb://127.0.0.1:27017/relay_studio
