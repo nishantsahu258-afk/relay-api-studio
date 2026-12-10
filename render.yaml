@@ -13,6 +13,7 @@ services:
     rootDir: backend
     buildCommand: npm install
     startCommand: npm start
+    plan: free
     envVars:
       - key: NODE_ENV
         value: production
