@@ -218,6 +218,43 @@ export function EnvironmentStudio() {
       </aside>
 
       <div className="flex-1 overflow-y-auto">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 lg:hidden">
+          {environments.map((environment) => {
+            const selected = environment.id === editing.id;
+            return (
+              <button
+                key={environment.id}
+                type="button"
+                onClick={() => setEditingId(environment.id)}
+                aria-pressed={selected}
+                className={cx(
+                  "flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                  selected
+                    ? "border-[var(--border-accent)] bg-[var(--bg-active)] text-[var(--text-primary)]"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                )}
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ background: environment.color }}
+                />
+                {environment.name}
+                {environment.id === activeEnvId && (
+                  <span className="font-mono text-[8.5px] uppercase tracking-[0.08em] text-[var(--accent-ink)]">
+                    live
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setPrompt("create")}
+            className="flex shrink-0 items-center gap-1 rounded-full border border-dashed border-[var(--border-default)] px-2.5 py-1 text-[11px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-accent)] hover:text-[var(--text-primary)]"
+          >
+            <Plus size={11} /> New
+          </button>
+        </div>
         <div className="border-b border-[var(--border-default)] bg-[var(--bg-secondary)] px-4 py-3.5 lg:px-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-3.5">
