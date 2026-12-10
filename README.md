@@ -141,9 +141,14 @@ backend (`rootDir: backend`) with the env vars the production build requires:
 Deploy with *New + > Blueprint* in the Render dashboard (or push to GitHub
 and use the Render blueprint button). Then set the frontend env var
 `NEXT_PUBLIC_API_URL` in the Vercel project settings to the new backend URL
-(e.g. `https://relay-api-backend.onrender.com`). Remember that
+(e.g. `https://relay-backend-dmm8.onrender.com`). Remember that
 `NEXT_PUBLIC_*` values are inlined at build time, so redeploying the
 frontend is needed after changing it.
+
+If `NEXT_PUBLIC_API_URL` is missing or still points at the retired
+`relay-api-backend.onrender.com` host, production builds fall back to
+`https://relay-backend-dmm8.onrender.com` and local dev falls back to
+`http://localhost:5000`, so a stale deployment variable cannot break the app.
 
 ## Tests
 

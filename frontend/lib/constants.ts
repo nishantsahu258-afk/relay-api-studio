@@ -7,8 +7,24 @@ import {
   WebhookEvent,
 } from "@/types/relay";
 
+// The API origin is resolved at build time. `NEXT_PUBLIC_API_URL` wins when it
+// points somewhere real; empty values and the retired Render host fall back to
+// the environment default so an old deployment variable cannot break the app.
+const LEGACY_API_HOSTS = ["relay-api-backend.onrender.com"];
+const FALLBACK_API_URL =
+  process.env.NODE_ENV === "production"
+    ? "https://relay-backend-dmm8.onrender.com"
+    : "http://localhost:5000";
+
+const configuredApiUrl = (process.env.NEXT_PUBLIC_API_URL || "")
+  .trim()
+  .replace(/\/+$/, "");
+
 export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  !configuredApiUrl ||
+  LEGACY_API_HOSTS.some((host) => configuredApiUrl.includes(host))
+    ? FALLBACK_API_URL
+    : configuredApiUrl
 ).replace(/\/+$/, "");
 
 export const MOCK_ENDPOINT_ID = "ep_9x2k1";
@@ -245,7 +261,7 @@ export const INITIAL_ENVIRONMENTS: Environment[] = [
       {
         id: "var-mock-dev",
         key: "mock_url",
-        value: "http://localhost:5000",
+        value: API_BASE_URL,
         secret: false,
         enabled: true,
       },
@@ -288,7 +304,7 @@ export const INITIAL_ENVIRONMENTS: Environment[] = [
       {
         id: "var-mock-stg",
         key: "mock_url",
-        value: "http://localhost:5000",
+        value: API_BASE_URL,
         secret: false,
         enabled: true,
       },
@@ -331,7 +347,7 @@ export const INITIAL_ENVIRONMENTS: Environment[] = [
       {
         id: "var-mock-prd",
         key: "mock_url",
-        value: "http://localhost:5000",
+        value: API_BASE_URL,
         secret: false,
         enabled: true,
       },
