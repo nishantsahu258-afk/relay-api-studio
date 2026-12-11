@@ -1135,7 +1135,8 @@ kbd,
 }
 
 @media (max-width: 767px) {
-  .workbench-grid {
+  .workbench-grid,
+  .workbench-grid.explorer-closed {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 56px minmax(0, 1fr);
     grid-template-areas:
